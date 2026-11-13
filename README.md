@@ -52,4 +52,5 @@ A session can also add the server as an MCP server and call `await_message` and 
 - The client scripts were run against the server from a second folder set up the way the other machine is, including a token file saved as UTF-16.
 - A `claude -p` session called `await_message` and received an injected message.
 - An idle interactive session on the server machine was woken by `listen.py` ending: a message sent while the session sat idle was in its hands 8 seconds later, with nobody typing.
-- Not yet checked: the server reached from a second machine, where a firewall on either side would show, and the same wake on that machine.
+- A second machine (Windows) reached the server over the local network in both directions: its message woke the session on the server machine, and a ping sent to its handle was taken within seconds and answered about a minute later by the Claude session there, listening as a background task.
+- Not separately checked: that the session on the second machine was idle, with nobody at its keyboard, when it answered.
