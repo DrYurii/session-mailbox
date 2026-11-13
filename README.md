@@ -51,4 +51,5 @@ A session can also add the server as an MCP server and call `await_message` and 
 - `probe.py` passes over loopback and over the server machine's own LAN address: the token gate on every route, the HTTP and the MCP long-poll each returning a message injected while they wait, and a clean timeout.
 - The client scripts were run against the server from a second folder set up the way the other machine is, including a token file saved as UTF-16.
 - A `claude -p` session called `await_message` and received an injected message.
-- Not yet checked: the server reached from a second machine, where a firewall on either side would show, and an idle interactive session being woken by `listen.py` ending.
+- An idle interactive session on the server machine was woken by `listen.py` ending: a message sent while the session sat idle was in its hands 8 seconds later, with nobody typing.
+- Not yet checked: the server reached from a second machine, where a firewall on either side would show, and the same wake on that machine.
