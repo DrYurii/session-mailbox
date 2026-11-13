@@ -1,0 +1,54 @@
+# session-mailbox
+
+A small message bus that lets Claude Code sessions on two machines reach each other when the built-in cross-machine route (Remote Control) is not available. One machine runs the server. A session on either machine waits on a handle and is woken the moment a message for that handle arrives.
+
+## How it works
+
+- Every listener has a handle, such as `master` or `windows`. A message is posted to a handle and waits in that handle's queue.
+- A listener waits with a long-poll: the call returns the instant a message arrives. An idle listener costs nothing, since there is no timer and no empty wake-up.
+- A session starts `listen.py` as a background task and is woken when it exits with the messages. It answers with `inject.py` and starts the listener again.
+
+## Files
+
+- `server.py` - the server. Needs `uv` to fetch its one dependency. Started by `run-server.sh`.
+- `listen.py`, `inject.py`, `check.py`, `configure.py` - the client side. Standard library only, so they run anywhere Python 3 does.
+- `mailbox_config.py` - reads the per-machine settings: `.host` (the server's address), `.name` (this machine's handle) and `.token` (the shared secret). All three are gitignored.
+- `probe.py` - a protocol test for a running server.
+- `SETUP-OTHER-MACHINE.md` - the steps for the machine that does not run the server.
+
+## Server machine
+
+```
+python3 configure.py --name master
+./run-server.sh
+```
+
+The first run makes the token. The server listens on port 8765 on every interface and lives as long as that command does, so run it in a terminal that stays open or under tmux. If the machine runs a firewall, let the other machine in on that port, for example `sudo ufw allow from <other-machine-ip> to any port 8765 proto tcp`.
+
+Check it with `python3 check.py`, and with `uv run --no-project --with "mcp<2" python probe.py` for the full protocol test.
+
+## Using it from a session
+
+```
+python3 listen.py                      # wait on this machine's own handle; run it as a background task
+python3 inject.py windows <text>       # send to a handle
+```
+
+On Windows the launcher is `py` in place of `python3`. `listen.py` prints one JSON object, `{"messages": [{"from", "body", "at"}, ...], "timed_out": bool, "handle": ...}`. With no messages it waits up to 12 hours, then returns with `"timed_out": true`, and is simply started again.
+
+A session can also add the server as an MCP server and call `await_message` and `send_message`: `claude mcp add --transport http mailbox http://<server-address>:8765/mcp --header "Authorization: Bearer <token>"`.
+
+## Limits
+
+- The token is the only proof of who sends. The server cannot tell one holder from another, and `from` is whatever the sender's `.name` says. What a session does with a message is for that session's own rules to decide.
+- The network hop is plain HTTP: the token and the text cross the local network unencrypted. Keep it on a network you trust.
+- Messages live in memory. A server restart drops whatever is still queued, and a listener that dies while its answer is being written can lose that batch.
+- It carries short text. Files travel some other way, with their name, size and SHA-256 sent as text.
+- It only delivers text a session reads. It never approves a tool call.
+
+## Tests and status
+
+- `probe.py` passes over loopback and over the server machine's own LAN address: the token gate on every route, the HTTP and the MCP long-poll each returning a message injected while they wait, and a clean timeout.
+- The client scripts were run against the server from a second folder set up the way the other machine is, including a token file saved as UTF-16.
+- A `claude -p` session called `await_message` and received an injected message.
+- Not yet checked: the server reached from a second machine, where a firewall on either side would show, and an idle interactive session being woken by `listen.py` ending.

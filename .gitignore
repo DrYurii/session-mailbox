@@ -1,0 +1,6 @@
+.token
+.host
+.name
+*.log
+*.out
+__pycache__/
