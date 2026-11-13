@@ -36,6 +36,17 @@ python3 inject.py windows <text>       # send to a handle
 
 On Windows the launcher is `py` in place of `python3`. `listen.py` prints one JSON object, `{"messages": [{"from", "body", "at"}, ...], "timed_out": bool, "handle": ...}`. With no messages it waits up to 12 hours, then returns with `"timed_out": true`, and is simply started again.
 
+### More than one session on a machine
+
+A machine's `.name` is one handle, and one listener per handle is all that makes sense: two listeners on the same handle would each take whichever messages they reached first. So when several sessions on one machine use the mailbox, each takes a handle of its own, usually the name of the task it holds, and says so on every call:
+
+```
+python3 listen.py lowdown                          # this session's own handle; run it as a background task
+python3 inject.py --as lowdown windows <text>      # signed with that handle, so the answer comes back to it
+```
+
+Whoever receives a message answers to the handle in its `from`. A session that serves several senders, such as a proxy, keeps one handle and tells them apart by `from`.
+
 A session can also add the server as an MCP server and call `await_message` and `send_message`: `claude mcp add --transport http mailbox http://<server-address>:8765/mcp --header "Authorization: Bearer <token>"`.
 
 ## Limits
