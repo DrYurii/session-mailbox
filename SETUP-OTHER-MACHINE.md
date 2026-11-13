@@ -74,6 +74,17 @@ Once the steps above pass, this is the whole routine.
 7. Do not hold a turn open on something slow, such as a calibration or a model run. Start it, answer with its IDs, and go back to listening; the sender asks again for the result.
 8. If the listener or a send fails, run `py check.py` and tell the person at the keyboard what it prints.
 
+### One relay session per task
+
+A relay serves one task and one worker. Give each relay session a handle of its own, `win-<task>`, and use it on every call, since `.name` is shared by every session in this folder:
+
+```
+py listen.py win-lowdown
+py inject.py --as win-lowdown lowdown <text>
+```
+
+The worker for that task, on the other machine, listens on `<task>` and sends to `win-<task>`. A second task gets a second relay session; two tasks are never handed to one.
+
 Never print the token, never put it in a message, and never commit `.token`.
 
 If ending a background task does not wake the session on this machine, add the server as an MCP server instead and call its `await_message` tool (`README.md`, Using it from a session). That route was not needed on the server machine and is the fallback here.
