@@ -1,10 +1,10 @@
 # session-mailbox
 
-A small message bus that lets Claude Code sessions on two machines reach each other when the built-in cross-machine route (Remote Control) is not available. One machine runs the server. A session on either machine waits on a handle and is woken the moment a message for that handle arrives.
+A small message bus that lets Claude Code sessions on several machines of one local network reach each other when the built-in cross-machine route (Remote Control) is not available. One machine runs the server. A session on either machine waits on a handle and is woken the moment a message for that handle arrives.
 
 ## How it works
 
-- Every listener has a handle, such as `master` or `windows`. A message is posted to a handle and waits in that handle's queue.
+- Every listener has a handle, such as `master` or `constructor`. A message is posted to a handle and waits in that handle's queue.
 - A listener waits with a long-poll: the call returns the instant a message arrives. An idle listener costs nothing, since there is no timer and no empty wake-up.
 - A session starts `listen.py` as a background task and is woken when it exits with the messages. It answers with `inject.py` and starts the listener again.
 
@@ -31,10 +31,10 @@ Check it with `python3 check.py`, and with `uv run --no-project --with "mcp<2" p
 
 ```
 python3 listen.py                      # wait on this machine's own handle; run it as a background task
-python3 inject.py windows <text>       # send to a handle
+python3 inject.py constructor <text>   # send to a handle
 ```
 
-On Windows the launcher is `py` in place of `python3`. `listen.py` prints one JSON object, `{"messages": [{"from", "body", "at"}, ...], "timed_out": bool, "handle": ...}`. With no messages it waits up to 12 hours, then returns with `"timed_out": true`, and is simply started again.
+`listen.py` prints one JSON object, `{"messages": [{"from", "body", "at"}, ...], "timed_out": bool, "handle": ...}`. With no messages it waits up to 12 hours, then returns with `"timed_out": true`, and is simply started again. Every answer that holds a message is also appended, with the time it was read, to `inbox-<handle>.log` beside `listen.py` (gitignored), so a listener whose output was lost (started detached, or chained into another command) loses no message.
 
 ### More than one session on a machine
 
@@ -42,7 +42,7 @@ A machine's `.name` is one handle, and one listener per handle is all that makes
 
 ```
 python3 listen.py lowdown                          # this session's own handle; run it as a background task
-python3 inject.py --as lowdown windows <text>      # signed with that handle, so the answer comes back to it
+python3 inject.py --as lowdown master <text>       # signed with that handle, so the answer comes back to it
 ```
 
 Whoever receives a message answers to the handle in its `from`. A session that serves several senders, such as a proxy, keeps one handle and tells them apart by `from`.
@@ -63,5 +63,5 @@ A session can also add the server as an MCP server and call `await_message` and 
 - The client scripts were run against the server from a second folder set up the way the other machine is, including a token file saved as UTF-16.
 - A `claude -p` session called `await_message` and received an injected message.
 - An idle interactive session on the server machine was woken by `listen.py` ending: a message sent while the session sat idle was in its hands 8 seconds later, with nobody typing.
-- A second machine (Windows) reached the server over the local network in both directions: its message woke the session on the server machine, and a ping sent to its handle was taken within seconds and answered about a minute later by the Claude session there, listening as a background task.
+- A second machine (then a Windows machine, retired on 19/11; every machine since runs Linux) reached the server over the local network in both directions: its message woke the session on the server machine, and a ping sent to its handle was taken within seconds and answered about a minute later by the Claude session there, listening as a background task.
 - Not separately checked: that the session on the second machine was idle, with nobody at its keyboard, when it answered.

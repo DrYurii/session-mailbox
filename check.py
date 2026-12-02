@@ -1,6 +1,6 @@
 """Check that this machine can reach the mailbox, and say what to fix when it cannot.
 
-Usage: python3 check.py      (Windows: py check.py)
+Usage: python3 check.py
 Exit 0 when the server answers and accepts the token. Standard library only.
 """
 import json

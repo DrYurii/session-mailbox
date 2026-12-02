@@ -1,6 +1,6 @@
 """Wait for messages on a handle and print them. Run it as a background task: it exits when messages arrive.
 
-Usage: python3 listen.py [handle] [timeout-seconds]      (Windows: py listen.py)
+Usage: python3 listen.py [handle] [timeout-seconds]
 With no handle it listens on this machine's own name (.name, written by configure.py).
 Prints one JSON object: {"messages": [{"from", "body", "at"}, ...], "timed_out": bool, "handle": ...}.
 Standard library only. The default wait is the server's cap of 12 hours, so an idle listener wakes nobody.

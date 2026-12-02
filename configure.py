@@ -1,7 +1,7 @@
 """Write this machine's settings: the server's address, this machine's handle, the token.
 
-Usage (Windows: py in place of python3):
-  python3 configure.py --host 192.168.1.14 --name windows    set the server address and this machine's handle
+Usage:
+  python3 configure.py --host 192.168.1.14 --name constructor    set the server address and this machine's handle
   python3 configure.py --token                                paste the token at a hidden prompt
   python3 configure.py --new-token                            make a fresh token (on the server machine)
   python3 configure.py --show                                 print the settings and the token's fingerprint
@@ -30,7 +30,7 @@ def write(filename: str, value: str, secret: bool = False) -> None:
 
 parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
 parser.add_argument("--host", help="the server machine's address")
-parser.add_argument("--name", help="this machine's own handle, such as master or windows")
+parser.add_argument("--name", help="this machine's own handle, such as master or constructor")
 parser.add_argument("--token", action="store_true", help="paste the token at a hidden prompt")
 parser.add_argument("--new-token", action="store_true", help="generate a fresh token (server machine only)")
 parser.add_argument("--show", action="store_true", help="print the settings and the token's fingerprint")

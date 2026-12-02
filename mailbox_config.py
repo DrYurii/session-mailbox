@@ -7,7 +7,7 @@ writes them.
   host    MAILBOX_HOST   .host    the server machine's address (default 127.0.0.1)
   port    MAILBOX_PORT            default 8765
   token   MAILBOX_TOKEN  .token   the shared secret every route but /health asks for
-  name    MAILBOX_NAME   .name    this machine's own handle, such as master or windows
+  name    MAILBOX_NAME   .name    this machine's own handle, such as master or constructor
 """
 import os
 from pathlib import Path
@@ -20,7 +20,7 @@ def _first_line(filename: str) -> str:
     if not path.exists():
         return ""
     raw = path.read_bytes()
-    # A file made by a Windows shell redirect can be UTF-16; one made anywhere else is UTF-8.
+    # A token file saved as UTF-16 is read too; any other is UTF-8.
     if raw[:2] in (b"\xff\xfe", b"\xfe\xff"):
         text = raw.decode("utf-16")
     else:

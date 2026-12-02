@@ -1,6 +1,6 @@
 """Send one message to a handle.
 
-Usage: python3 inject.py [--as <my-handle>] <to-handle> <text...>      (Windows: py inject.py ...)
+Usage: python3 inject.py [--as <my-handle>] <to-handle> <text...>
 The message is stamped with this machine's own name (.name, written by configure.py), or with the handle given
 after --as, which is how several sessions on one machine each sign as themselves. Standard library only.
 """
