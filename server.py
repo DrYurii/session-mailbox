@@ -9,6 +9,14 @@ Two ways to send: POST /inject {"to", "body", "from"} (inject.py) and the send_m
 Every route but /health needs "Authorization: Bearer <token>". The token comes from MAILBOX_TOKEN or the
 gitignored .token file beside this script, and the server refuses to listen beyond loopback without one.
 
+One listener per handle: a new wait on a handle ends any older wait on it at once (HTTP 409, "superseded"), so
+the newest waiter alone takes the handle's messages. A listener whose machine vanished stays a waiter here until
+something ends it, and before this rule the next message to its handle went into its dead connection.
+
+The listening socket carries TCP keepalive, which every accepted connection inherits (Linux), so a waiter whose
+machine vanished without a word is dropped within about three minutes and a message sent after that stays queued
+for the next listener.
+
 Run it with run-server.sh. The bind address is MAILBOX_HOST (default 127.0.0.1), the port MAILBOX_PORT.
 Limits are in README.md: messages live in memory only, the network hop is plain HTTP, and the token is the
 only proof of who is sending.
@@ -18,6 +26,7 @@ import collections
 import datetime
 import hmac
 import os
+import socket
 import sys
 from pathlib import Path
 
@@ -35,16 +44,37 @@ PORT = cfg.PORT
 TOKEN = cfg.TOKEN
 MAX_WAIT_S = 12 * 3600
 LOOPBACK = ("127.0.0.1", "localhost", "::1")
+# A peer that goes quiet is probed after KEEPIDLE_S seconds, then every KEEPINTVL_S, and dropped after KEEPCNT
+# probes with no answer: 180 s. A live peer's kernel answers every probe, however long its wait.
+KEEPIDLE_S = 60
+KEEPINTVL_S = 30
+KEEPCNT = 4
+SUPERSEDED = ("superseded: a newer listener took this handle, so this wait ends without a message; start no other"
+              " listener on it (one per handle), and if none of yours is still running, another session listens on it")
 
 mcp = FastMCP("mailbox", host=BIND, port=PORT)
 
 
 class Box:
-    """One handle's pending messages. Nothing is taken out until a waiter is ready to return it."""
+    """One handle's pending messages and its one current waiter. Nothing is taken out until a waiter is ready to
+    return it, and only the current waiter takes anything."""
 
     def __init__(self) -> None:
         self.items: collections.deque = collections.deque()
         self.event = asyncio.Event()
+        self.holder: object | None = None
+
+    def take_turn(self) -> object:
+        """Make a new waiter the handle's only one; an older waiter still waiting is woken and ends superseded."""
+        me = object()
+        if self.holder is not None:
+            self.event.set()
+        self.holder = me
+        return me
+
+    def release(self, me: object) -> None:
+        if self.holder is me:
+            self.holder = None
 
     def put(self, message: dict) -> None:
         self.items.append(message)
@@ -88,26 +118,38 @@ async def _wait(handle: str, timeout_s: int, gone=None) -> dict:
     """Return the handle's pending messages as soon as there are any, or time out empty.
 
     `gone` is an async check that the caller hung up; a waiter that hung up takes nothing, and messages
-    drained for one that hung up in the same instant go back to the front of the queue.
+    drained for one that hung up in the same instant go back to the front of the queue. A newer wait on the
+    same handle ends this one at once with "superseded" and nothing taken.
     """
     box = _box(handle)
+    me = box.take_turn()
     loop = asyncio.get_running_loop()
     deadline = loop.time() + timeout_s
     empty = {"messages": [], "timed_out": True, "handle": handle}
-    while True:
-        if box.items:
-            messages = box.drain()
-            if gone is not None and await gone():
-                box.put_back(messages)
+    superseded = {"messages": [], "timed_out": False, "superseded": True, "handle": handle}
+    try:
+        while True:
+            if box.holder is not me:
+                return superseded
+            if box.items:
+                messages = box.drain()
+                if gone is not None and await gone():
+                    box.put_back(messages)
+                    return empty
+                if box.holder is not me:  # a newer waiter came while the hang-up was checked
+                    box.put_back(messages)
+                    return superseded
+                return {"messages": messages, "timed_out": False, "handle": handle}
+            box.event.clear()  # woken with nothing queued: an older waiter was told to stop
+            left = deadline - loop.time()
+            if left <= 0 or (gone is not None and await gone()):
                 return empty
-            return {"messages": messages, "timed_out": False, "handle": handle}
-        left = deadline - loop.time()
-        if left <= 0 or (gone is not None and await gone()):
-            return empty
-        try:
-            await asyncio.wait_for(box.event.wait(), timeout=min(left, 5.0))
-        except asyncio.TimeoutError:
-            pass
+            try:
+                await asyncio.wait_for(box.event.wait(), timeout=min(left, 5.0))
+            except asyncio.TimeoutError:
+                pass
+    finally:
+        box.release(me)
 
 
 @mcp.tool()
@@ -116,6 +158,7 @@ async def await_message(handle: str, timeout_s: int = 240) -> dict:
 
     Returns {"messages": [{"from", "body", "at"}, ...], "timed_out": bool, "handle": handle} the instant a
     message arrives, or empty at the timeout. After handling what you get, call it again to keep listening.
+    One waiter per handle: a newer wait on it ends this one at once, empty, with "superseded": true.
     """
     return await _wait(handle, _clamp(timeout_s))
 
@@ -146,7 +189,10 @@ async def await_http(request: Request):
     if not handle:
         return JSONResponse({"ok": False, "error": "need ?handle="}, status_code=400)
     timeout_s = _clamp(request.query_params.get("timeout"))
-    return JSONResponse(await _wait(handle, timeout_s, gone=request.is_disconnected))
+    result = await _wait(handle, timeout_s, gone=request.is_disconnected)
+    if result.get("superseded"):
+        return JSONResponse({"ok": False, "error": SUPERSEDED, "handle": handle, "messages": []}, status_code=409)
+    return JSONResponse(result)
 
 
 @mcp.custom_route("/handles", methods=["GET"])
@@ -175,10 +221,28 @@ class TokenGate:
         await self.app(scope, receive, send)
 
 
+def keep_alive(sock: socket.socket) -> None:
+    """Turn on TCP keepalive with the timings above; an option the platform lacks is skipped."""
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+    for name, value in (("TCP_KEEPIDLE", KEEPIDLE_S), ("TCP_KEEPINTVL", KEEPINTVL_S), ("TCP_KEEPCNT", KEEPCNT)):
+        option = getattr(socket, name, None)
+        if option is not None:
+            try:
+                sock.setsockopt(socket.IPPROTO_TCP, option, value)
+            except OSError:
+                pass
+
+
 if __name__ == "__main__":
     if not TOKEN and BIND not in LOOPBACK:
         sys.exit("refusing to listen beyond loopback without a token (MAILBOX_TOKEN or the .token file)")
     app = mcp.streamable_http_app()
     app.add_middleware(TokenGate)
+    config = uvicorn.Config(app, host=BIND, port=PORT, log_level="warning")
+    server = uvicorn.Server(config)
+    listening = config.bind_socket()
+    keep_alive(listening)  # each accepted connection inherits it
     print(f"mailbox on http://{BIND}:{PORT}  token {'required' if TOKEN else 'off (loopback only)'}", flush=True)
-    uvicorn.run(app, host=BIND, port=PORT, log_level="warning")
+    server.run(sockets=[listening])
+    if not server.started:
+        sys.exit(3)
