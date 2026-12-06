@@ -101,9 +101,11 @@ def _box(handle: str) -> Box:
     return box
 
 
-def _message(body: str, sender: str) -> dict:
+def _message(body: str, sender: str, addr: str = "mcp") -> dict:
+    """`from` is the handle the sender names, which the shared token does not prove; `addr` is the network address
+    the message came from, so a handle sent from an unexpected machine shows."""
     now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    return {"from": sender or "unknown", "body": body, "at": now}
+    return {"from": sender or "unknown", "body": body, "at": now, "addr": addr}
 
 
 def _clamp(value, default: int = 240) -> int:
@@ -179,7 +181,7 @@ async def inject(request: Request):
     if not isinstance(data, dict) or not data.get("to") or not isinstance(data.get("body"), str):
         return JSONResponse({"ok": False, "error": "need JSON {to, body[, from]}"}, status_code=400)
     box = _box(str(data["to"]))
-    box.put(_message(data["body"], str(data.get("from") or "")))
+    box.put(_message(data["body"], str(data.get("from") or ""), request.client.host if request.client else "unknown"))
     return JSONResponse({"ok": True, "to": data["to"], "depth": len(box.items)})
 
 
