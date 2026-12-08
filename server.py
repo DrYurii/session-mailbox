@@ -18,15 +18,17 @@ machine vanished without a word is dropped within about three minutes and a mess
 for the next listener.
 
 Run it with run-server.sh. The bind address is MAILBOX_HOST (default 127.0.0.1), the port MAILBOX_PORT.
-Limits are in README.md: messages live in memory only, the network hop is plain HTTP, and the token is the
+Limits are in README.md: delivery queues live in memory, the network hop is plain HTTP, and the token is the
 only proof of who is sending.
 """
 import asyncio
 import collections
 import datetime
 import hmac
+import json
 import os
 import socket
+import sqlite3
 import sys
 from pathlib import Path
 
@@ -93,6 +95,56 @@ class Box:
 
 _boxes: dict[str, Box] = {}
 
+# The co-hosted dashboard reads this file in read-only mode. Reading it never touches a handle's queue.
+HISTORY_FILE = Path(__file__).resolve().with_name("history.sqlite3")
+_history = None
+_INSERT = "INSERT INTO messages (at, sender, recipient, body) VALUES (?, ?, ?, ?)"
+
+
+def _past_messages(folder):
+    rows = []
+    for path in sorted(folder.glob("inbox-*.log")):
+        if path.is_symlink() or not path.is_file():
+            continue
+        with path.open(encoding="utf-8", errors="replace") as log:
+            for line in log:
+                stamp, _, payload = line.partition(" ")
+                try:
+                    batch = json.loads(payload)
+                except ValueError:
+                    continue
+                if not isinstance(batch, dict) or not isinstance(batch.get("messages"), list):
+                    continue
+                recipient = batch.get("handle") or path.stem.removeprefix("inbox-")
+                if not isinstance(recipient, str) or recipient == "dashboard-chat":
+                    continue
+                for msg in batch["messages"]:
+                    if not isinstance(msg, dict) or not all(isinstance(msg.get(k), str) for k in ("from", "body")):
+                        continue
+                    if msg["from"] != "dashboard-chat":
+                        at = msg.get("at") if isinstance(msg.get("at"), str) else stamp
+                        rows.append((at, msg["from"], recipient, msg["body"]))
+    return sorted(rows, key=lambda row: row[0])
+
+
+def _open_history():
+    global _history
+    if _history is None:
+        os.close(os.open(HISTORY_FILE, os.O_CREAT | os.O_WRONLY, 0o600))
+        db = sqlite3.connect(HISTORY_FILE, timeout=1)
+        try:
+            with db:
+                db.execute("BEGIN IMMEDIATE")
+                if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='messages'").fetchone():
+                    db.execute("CREATE TABLE messages (id INTEGER PRIMARY KEY, at TEXT NOT NULL, sender TEXT NOT NULL, "
+                               "recipient TEXT NOT NULL, body TEXT NOT NULL)")
+                    db.executemany(_INSERT, _past_messages(HISTORY_FILE.parent))
+        except BaseException:
+            db.close()
+            raise
+        _history = db
+    return _history
+
 
 def _box(handle: str) -> Box:
     box = _boxes.get(handle)
@@ -106,6 +158,19 @@ def _message(body: str, sender: str, addr: str = "mcp") -> dict:
     the message came from, so a handle sent from an unexpected machine shows."""
     now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     return {"from": sender or "unknown", "body": body, "at": now, "addr": addr}
+
+
+def _enqueue(to, body, sender, addr="mcp"):
+    message = _message(body, sender, addr)
+    box = _box(to)
+    box.put(message)
+    if "dashboard-chat" not in (to, message["from"]):
+        try:
+            with _open_history() as db:
+                db.execute(_INSERT, (message["at"], message["from"], to, body))
+        except (OSError, sqlite3.Error, UnicodeError) as exc:
+            print(f"Mailbox history write failed: {exc}", file=sys.stderr, flush=True)
+    return len(box.items)
 
 
 def _clamp(value, default: int = 240) -> int:
@@ -168,8 +233,7 @@ async def await_message(handle: str, timeout_s: int = 240) -> dict:
 @mcp.tool()
 async def send_message(to: str, body: str, sender: str = "") -> str:
     """Queue `body` for handle `to`, waking whatever is waiting on it. `sender` is your own handle."""
-    _box(to).put(_message(body, sender))
-    return f"queued for {to!r} (depth {len(_box(to).items)})"
+    return f"queued for {to!r} (depth {_enqueue(to, body, sender)})"
 
 
 @mcp.custom_route("/inject", methods=["POST"])
@@ -180,9 +244,8 @@ async def inject(request: Request):
         data = None
     if not isinstance(data, dict) or not data.get("to") or not isinstance(data.get("body"), str):
         return JSONResponse({"ok": False, "error": "need JSON {to, body[, from]}"}, status_code=400)
-    box = _box(str(data["to"]))
-    box.put(_message(data["body"], str(data.get("from") or ""), request.client.host if request.client else "unknown"))
-    return JSONResponse({"ok": True, "to": data["to"], "depth": len(box.items)})
+    depth = _enqueue(str(data["to"]), data["body"], str(data.get("from") or ""), request.client.host if request.client else "unknown")
+    return JSONResponse({"ok": True, "to": data["to"], "depth": depth})
 
 
 @mcp.custom_route("/await", methods=["GET"])
@@ -238,6 +301,10 @@ def keep_alive(sock: socket.socket) -> None:
 if __name__ == "__main__":
     if not TOKEN and BIND not in LOOPBACK:
         sys.exit("refusing to listen beyond loopback without a token (MAILBOX_TOKEN or the .token file)")
+    try:
+        _open_history()
+    except (OSError, sqlite3.Error, UnicodeError) as exc:
+        print(f"Mailbox history unavailable: {exc}", file=sys.stderr, flush=True)
     app = mcp.streamable_http_app()
     app.add_middleware(TokenGate)
     config = uvicorn.Config(app, host=BIND, port=PORT, log_level="warning")
