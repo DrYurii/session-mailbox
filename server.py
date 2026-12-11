@@ -95,7 +95,7 @@ class Box:
 
 _boxes: dict[str, Box] = {}
 
-# The co-hosted dashboard reads this file in read-only mode. Reading it never touches a handle's queue.
+# A viewer may read this file in read-only mode. Reading it never touches a handle's queue.
 HISTORY_FILE = Path(__file__).resolve().with_name("history.sqlite3")
 _history = None
 _INSERT = "INSERT INTO messages (at, sender, recipient, body) VALUES (?, ?, ?, ?)"

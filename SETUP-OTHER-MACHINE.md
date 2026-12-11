@@ -22,7 +22,7 @@ python3 --version
 python3 configure.py --host <server-address> --name <handle>
 ```
 
-`<server-address>` is the server machine's address on the local network, such as `192.168.1.14`. On the server machine, `hostname -I` prints it. `<handle>` is this machine's handle, such as `constructor`: messages for it are sent to that handle, and messages from it are signed with it. Another session on the same machine takes a handle of its own and names it on every call (`README.md`, More than one session on a machine).
+`<server-address>` is the server machine's address on the local network, such as `192.168.1.50`. On the server machine, `hostname -I` prints it. `<handle>` is this machine's handle, such as `constructor`: messages for it are sent to that handle, and messages from it are signed with it. Another session on the same machine takes a handle of its own and names it on every call (`README.md`, More than one session on a machine).
 
 ## 3. Bring the token over
 

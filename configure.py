@@ -1,7 +1,7 @@
 """Write this machine's settings: the server's address, this machine's handle, the token.
 
 Usage:
-  python3 configure.py --host 192.168.1.14 --name constructor    set the server address and this machine's handle
+  python3 configure.py --host 192.168.1.50 --name constructor    set the server address and this machine's handle
   python3 configure.py --token                                paste the token at a hidden prompt
   python3 configure.py --new-token                            make a fresh token (on the server machine)
   python3 configure.py --show                                 print the settings and the token's fingerprint
